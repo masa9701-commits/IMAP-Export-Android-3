@@ -20,6 +20,7 @@ class MainActivity : Activity() {
     private val incomingDir by lazy { File(filesDir, "incoming").apply { mkdirs() } }
     private var exportBytes: ByteArray = byteArrayOf()
     private var kmzBytes: ByteArray = byteArrayOf()
+    private var arcGisZipFile: File? = null
     private val prefs by lazy { getSharedPreferences("review", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,6 +32,7 @@ class MainActivity : Activity() {
         layout.addView(button("إضافة ملفات KML / KMZ (دفعات)") { chooseFiles() })
         layout.addView(button("فتح I-MAP وبدء جلسة الالتقاط") { openImap() })
         layout.addView(button("فحص الاتصال بخدمات GIS التابعة للوزارة") { probeArcGIS() })
+        layout.addView(button("تنزيل جميع طبقات GIS المتاحة من الخادم") { downloadArcGisLayers() })
         layout.addView(button("استيراد سجل الالتقاط من I-MAP") { importCaptureLog() })
         layout.addView(button("إجراء مراجعة وتحليل شامل") { analyzeAll() })
         layout.addView(button("تصدير KMZ مباشرة") { if(kmzBytes.isNotEmpty()) saveKmzOutput() else toast("اعمل تحليل أولاً") })
@@ -184,6 +186,49 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun downloadArcGisLayers() {
+        status.text = "جارٍ استكشاف خدمات ArcGIS وتنزيل الطبقات القابلة للاستعلام..."
+        Thread {
+            try {
+                val outDir = File(filesDir, "arcgis_export_\${System.currentTimeMillis()}").apply { mkdirs() }
+                val result = ArcGISRestClient.downloadAll(outDir, null) { message ->
+                    runOnUiThread { status.text = message }
+                }
+                val zipFile = File(cacheDir, "I_MAP_ArcGIS_Export_\${System.currentTimeMillis()}.zip")
+                java.util.zip.ZipOutputStream(zipFile.outputStream().buffered()).use { zip ->
+                    outDir.walkTopDown().filter { it.isFile }.forEach { file ->
+                        val relative = file.relativeTo(outDir).invariantSeparatorsPath
+                        zip.putNextEntry(java.util.zip.ZipEntry(relative))
+                        file.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                }
+                arcGisZipFile = zipFile
+                runOnUiThread {
+                    status.text = result.report
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("اكتمل فحص وتنزيل ArcGIS")
+                        .setMessage("الخدمات المكتشفة: \${result.servicesFound}\nالطبقات والجداول: \${result.layersFound}\nالطبقات المنزلة: \${result.layersDownloaded}\nالمعالم المنزلة: \${result.featuresDownloaded}\n\nيمكن حفظ التقرير والبيانات في ملف ZIP.")
+                        .setPositiveButton("حفظ ZIP") { _, _ ->
+                            val save = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "application/zip"
+                                putExtra(Intent.EXTRA_TITLE, "I_MAP_ArcGIS_Export.zip")
+                            }
+                            startActivityForResult(save, 22)
+                        }
+                        .setNegativeButton("إغلاق", null)
+                        .show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "تعذر تنزيل خدمات GIS: \${e.message}"
+                    toast("فشل تنزيل طبقات GIS")
+                }
+            }
+        }.start()
+    }
+
     private fun openImap() {
         val launch = packageManager.getLaunchIntentForPackage(ImapAccessibilityService.TARGET_PACKAGE)
         if (launch == null) {
@@ -224,6 +269,12 @@ class MainActivity : Activity() {
                 contentResolver.openOutputStream(data.data!!)?.use{it.write(bytes)}
                 toast(if(requestCode==21)"تم حفظ KMZ مباشرة" else "تم حفظ حزمة ZIP")
             } catch(e:Exception){toast("فشل الحفظ: ${e.message}")}
+        } else if(requestCode==22 && data.data!=null) {
+            try {
+                val source=arcGisZipFile ?: throw IllegalStateException("ملف التصدير غير موجود")
+                contentResolver.openOutputStream(data.data!!)?.use { output -> source.inputStream().use { input -> input.copyTo(output) } }
+                toast("تم حفظ حزمة تنزيل طبقات GIS")
+            } catch(e:Exception) { toast("فشل حفظ حزمة GIS: ${e.message}") }
         }
     }
     private fun saveBatch(bytes:ByteArray,name:String) {
