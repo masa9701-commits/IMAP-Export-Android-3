@@ -96,6 +96,45 @@ object ArcGISRestClient {
     }
 
     /**
+     * Requests a short-lived ArcGIS token from the Portal's advertised token service.
+     * Credentials are passed only to that HTTPS endpoint and are never persisted.
+     */
+    fun generateToken(username: String, password: String): String {
+        require(username.isNotBlank() && password.isNotBlank()) { "أدخل اسم المستخدم وكلمة المرور" }
+        val endpoint = "$PORTAL_ROOT/generateToken"
+        val params = listOf(
+            "username" to username,
+            "password" to password,
+            "client" to "requestip",
+            "expiration" to "60",
+            "f" to "json"
+        ).joinToString("&") { enc(it.first) + "=" + enc(it.second) }
+        val connection = URL(endpoint).openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.connectTimeout = 15000
+        connection.readTimeout = 30000
+        connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+        connection.outputStream.use { it.write(params.toByteArray(StandardCharsets.UTF_8)) }
+        try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) throw IllegalStateException("HTTP $code من خدمة تسجيل الدخول")
+            val json = JSONObject(body)
+            val token = json.optString("token")
+            if (token.isBlank()) {
+                val error = json.optJSONObject("error")
+                val message = error?.optString("message") ?: "لم تصدر البوابة رمز دخول"
+                throw IllegalStateException(message)
+            }
+            return token
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
      * Enumerates every visible folder/service and downloads every queryable layer
      * using ArcGIS REST pagination. A token, if supplied, must be issued through
      * the organization's supported sign-in flow and remains in memory only.
