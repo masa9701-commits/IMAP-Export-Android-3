@@ -17,6 +17,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var summary: TextView
     private val batchesDir by lazy { File(filesDir, "kml_batches").apply { mkdirs() } }
+    private val incomingDir by lazy { File(filesDir, "incoming").apply { mkdirs() } }
     private var exportBytes: ByteArray = byteArrayOf()
     private var kmzBytes: ByteArray = byteArrayOf()
     private val prefs by lazy { getSharedPreferences("review", MODE_PRIVATE) }
@@ -36,7 +37,110 @@ class MainActivity : Activity() {
         layout.addView(button("حفظ حزمة النتائج ZIP (اختياري)") { if(exportBytes.isNotEmpty()) saveZipOutput() else toast("اعمل تحليل أولاً") })
         layout.addView(button("تحديث حالة المراجعة") { refreshStatus() })
         layout.addView(button("فتح إعدادات التقاط الشاشة") { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
-        setContentView(ScrollView(this).apply { addView(layout) }); refreshStatus()
+
+        layout.addView(button("فتح مجلد الوارد ومراجعة الملفات") { showIncomingSummary() })
+        setContentView(ScrollView(this).apply { addView(layout) })
+        handleIncomingIntent(intent)
+        refreshStatus()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            handleIncomingIntent(intent)
+        }
+    }
+
+    private fun handleIncomingIntent(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
+        val uris = linkedSetOf<Uri>()
+        intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.add(it) }
+        intent.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris.add(it) }
+        }
+        var accepted = 0
+        var rejected = 0
+        uris.forEach { uri ->
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("تعذر فتح الملف")
+                val guessed = queryDisplayName(uri) ?: "shared_${System.currentTimeMillis()}"
+                val safe = guessed.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val ext = safe.substringAfterLast('.', "").lowercase(Locale.US)
+                val name = if (safe.contains('.')) safe else "$safe.${extensionFor(intent.type)}"
+                File(incomingDir, "${System.currentTimeMillis()}_$name").writeBytes(bytes)
+                when {
+                    ext == "kml" || looksLikeKml(bytes) -> {
+                        saveBatch(bytes, name)
+                        accepted++
+                    }
+                    ext == "kmz" || intent.type?.contains("kmz", true) == true -> {
+                        accepted += importKmzBytes(bytes, name)
+                    }
+                    ext == "json" || ext == "geojson" || intent.type?.contains("geo+json", true) == true -> accepted++
+                    ext == "csv" || intent.type == "text/csv" -> accepted++
+                    else -> rejected++
+                }
+            } catch (e: Exception) {
+                rejected++
+                status.text = "تعذر استيراد عنصر مشاركة: ${e.message}"
+            }
+        }
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        if (sharedText.isNotBlank()) {
+            File(incomingDir, "shared_text_${System.currentTimeMillis()}.txt").writeText(sharedText)
+            accepted++
+        }
+        toast("استقبل التطبيق $accepted عنصرًا، تعذر تصنيف $rejected. الملفات الأصلية محفوظة في الوارد.")
+        refreshStatus()
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }
+
+    private fun extensionFor(mime: String?): String = when {
+        mime?.contains("kmz", true) == true -> "kmz"
+        mime?.contains("kml", true) == true || mime?.contains("xml", true) == true -> "kml"
+        mime?.contains("geo+json", true) == true || mime?.contains("json", true) == true -> "geojson"
+        mime == "text/csv" -> "csv"
+        else -> "bin"
+    }
+
+    private fun looksLikeKml(bytes: ByteArray): Boolean {
+        val head = bytes.take(4096).toByteArray().toString(Charsets.UTF_8)
+        return head.contains("<kml", true) && head.contains("http://www.opengis.net/kml", true)
+    }
+
+    private fun importKmzBytes(bytes: ByteArray, sourceName: String): Int {
+        var count = 0
+        java.util.zip.ZipInputStream(bytes.inputStream()).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory && entry.name.endsWith(".kml", true)) {
+                    val data = zip.readBytes()
+                    if (looksLikeKml(data)) {
+                        saveBatch(data, sourceName.substringBeforeLast('.') + "_" + entry.name.substringAfterLast('/'))
+                        count++
+                    }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        return count
+    }
+
+    private fun showIncomingSummary() {
+        val files = incomingDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }.orEmpty()
+        val details = files.take(30).joinToString("\n") { "${it.name} — ${it.length()} بايت" }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("الملفات المستلمة (${files.size})")
+            .setMessage(if (details.isBlank()) "لا توجد ملفات واردة." else details)
+            .setPositiveButton("موافق", null)
+            .show()
     }
     private fun button(label:String, action:()->Unit)=Button(this).apply { text=label; setOnClickListener{action()} }
     private fun probeArcGIS() {
