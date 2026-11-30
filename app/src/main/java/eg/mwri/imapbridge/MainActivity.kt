@@ -21,6 +21,7 @@ class MainActivity : Activity() {
     private var exportBytes: ByteArray = byteArrayOf()
     private var kmzBytes: ByteArray = byteArrayOf()
     private var arcGisZipFile: File? = null
+    private var arcGisToken: String? = null
     private val prefs by lazy { getSharedPreferences("review", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,6 +33,7 @@ class MainActivity : Activity() {
         layout.addView(button("إضافة ملفات KML / KMZ (دفعات)") { chooseFiles() })
         layout.addView(button("فتح I-MAP وبدء جلسة الالتقاط") { openImap() })
         layout.addView(button("فحص الاتصال بخدمات GIS التابعة للوزارة") { probeArcGIS() })
+        layout.addView(button("تسجيل الدخول لخدمات GIS بحسابك (اختياري)") { promptArcGisLogin() })
         layout.addView(button("تنزيل جميع طبقات GIS المتاحة من الخادم") { downloadArcGisLayers() })
         layout.addView(button("استيراد سجل الالتقاط من I-MAP") { importCaptureLog() })
         layout.addView(button("إجراء مراجعة وتحليل شامل") { analyzeAll() })
@@ -186,12 +188,61 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun promptArcGisLogin() {
+        val user = EditText(this).apply {
+            hint = "اسم مستخدم بوابة GIS"
+            setSingleLine(true)
+        }
+        val pass = EditText(this).apply {
+            hint = "كلمة المرور"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 12, 32, 0)
+            addView(user)
+            addView(pass)
+            addView(TextView(this@MainActivity).apply {
+                text = "سيتم إرسال البيانات إلى خدمة تسجيل الدخول الرسمية عبر HTTPS فقط. لن تُحفظ كلمة المرور؛ رمز الدخول المؤقت يبقى في ذاكرة التطبيق حتى إغلاقه."
+                textSize = 12f
+                setPadding(0, 12, 0, 0)
+            })
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("تسجيل دخول ArcGIS")
+            .setView(form)
+            .setPositiveButton("تسجيل الدخول") { _, _ ->
+                val username = user.text.toString()
+                val password = pass.text.toString()
+                pass.setText("")
+                status.text = "جارٍ التحقق من الحساب لدى بوابة GIS الرسمية..."
+                Thread {
+                    try {
+                        val token = ArcGISRestClient.generateToken(username, password)
+                        arcGisToken = token
+                        runOnUiThread {
+                            status.text = "تم الحصول على رمز دخول مؤقت. يمكنك الآن بدء تنزيل الطبقات المسموح بها."
+                            toast("تم تسجيل الدخول بنجاح؛ لم يتم حفظ كلمة المرور.")
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            status.text = "تعذر تسجيل الدخول إلى بوابة GIS: ${e.message}"
+                            toast("فشل تسجيل الدخول؛ تحقق من نوع الحساب أو بياناته.")
+                        }
+                    }
+                }.start()
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
     private fun downloadArcGisLayers() {
         status.text = "جارٍ استكشاف خدمات ArcGIS وتنزيل الطبقات القابلة للاستعلام..."
         Thread {
             try {
                 val outDir = File(filesDir, "arcgis_export_${System.currentTimeMillis()}").apply { mkdirs() }
-                val result = ArcGISRestClient.downloadAll(outDir, null) { message ->
+                val result = ArcGISRestClient.downloadAll(outDir, arcGisToken) { message ->
                     runOnUiThread { status.text = message }
                 }
                 val zipFile = File(cacheDir, "I_MAP_ArcGIS_Export_${System.currentTimeMillis()}.zip")
