@@ -190,11 +190,11 @@ class MainActivity : Activity() {
         status.text = "جارٍ استكشاف خدمات ArcGIS وتنزيل الطبقات القابلة للاستعلام..."
         Thread {
             try {
-                val outDir = File(filesDir, "arcgis_export_\${System.currentTimeMillis()}").apply { mkdirs() }
+                val outDir = File(filesDir, "arcgis_export_${System.currentTimeMillis()}").apply { mkdirs() }
                 val result = ArcGISRestClient.downloadAll(outDir, null) { message ->
                     runOnUiThread { status.text = message }
                 }
-                val zipFile = File(cacheDir, "I_MAP_ArcGIS_Export_\${System.currentTimeMillis()}.zip")
+                val zipFile = File(cacheDir, "I_MAP_ArcGIS_Export_${System.currentTimeMillis()}.zip")
                 java.util.zip.ZipOutputStream(zipFile.outputStream().buffered()).use { zip ->
                     outDir.walkTopDown().filter { it.isFile }.forEach { file ->
                         val relative = file.relativeTo(outDir).invariantSeparatorsPath
@@ -208,7 +208,7 @@ class MainActivity : Activity() {
                     status.text = result.report
                     android.app.AlertDialog.Builder(this)
                         .setTitle("اكتمل فحص وتنزيل ArcGIS")
-                        .setMessage("الخدمات المكتشفة: \${result.servicesFound}\nالطبقات والجداول: \${result.layersFound}\nالطبقات المنزلة: \${result.layersDownloaded}\nالمعالم المنزلة: \${result.featuresDownloaded}\n\nيمكن حفظ التقرير والبيانات في ملف ZIP.")
+                        .setMessage("الخدمات المكتشفة: ${result.servicesFound}\nالطبقات والجداول: ${result.layersFound}\nالطبقات المنزلة: ${result.layersDownloaded}\nالمعالم المنزلة: ${result.featuresDownloaded}\n\nيمكن حفظ التقرير والبيانات في ملف ZIP.")
                         .setPositiveButton("حفظ ZIP") { _, _ ->
                             val save = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                 addCategory(Intent.CATEGORY_OPENABLE)
@@ -222,7 +222,7 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    status.text = "تعذر تنزيل خدمات GIS: \${e.message}"
+                    status.text = "تعذر تنزيل خدمات GIS: ${e.message}"
                     toast("فشل تنزيل طبقات GIS")
                 }
             }
