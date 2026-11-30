@@ -30,6 +30,9 @@ class ImapAccessibilityService : AccessibilityService() {
             if (now - lastSavedAt < 1000) return
 
             val lines = linkedSetOf<String>()
+            lines.add("EVENT type=" + event.eventType + " package=" + packageName + " class=" + (event.className?.toString() ?: "") + " window=" + event.windowId)
+            event.text?.map { it.toString().trim() }?.filter { it.isNotEmpty() }?.forEach { lines.add("EVENT_TEXT: " + it) }
+            event.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { lines.add("EVENT_DESC: " + it) }
 
             val root = rootInActiveWindow ?: return
 
@@ -82,17 +85,22 @@ class ImapAccessibilityService : AccessibilityService() {
                 ""
             }
 
-            if (text.isNotEmpty()) out.add(text)
-
-            if (description.isNotEmpty() && description != text) {
-                out.add(description)
+            val className = node.className?.toString().orEmpty()
+            val info = buildString {
+                append("NODE depth=").append(depth)
+                if (className.isNotBlank()) append(" class=").append(className)
+                if (viewId.isNotBlank()) append(" id=").append(viewId)
+                if (node.isClickable) append(" clickable=true")
+                if (node.isScrollable) append(" scrollable=true")
+                if (node.isSelected) append(" selected=true")
+                if (node.isChecked) append(" checked=true")
+                if (text.isNotBlank()) append(" text=").append(text)
+                if (description.isNotBlank() && description != text) append(" desc=").append(description)
+                val rect = android.graphics.Rect()
+                node.getBoundsInScreen(rect)
+                append(" bounds=").append(rect.left).append(",").append(rect.top).append(",").append(rect.right).append(",").append(rect.bottom)
             }
-
-            if (viewId.isNotEmpty() &&
-                (text.isNotEmpty() || description.isNotEmpty())
-            ) {
-                out.add("[$viewId]")
-            }
+            if (info.length > ("NODE depth=" + depth).length) out.add(info)
 
             val count = node.childCount
 
