@@ -29,6 +29,7 @@ class MainActivity : Activity() {
         status = TextView(this).apply { textSize=14f; setPadding(0,8,0,12) }; layout.addView(status)
         layout.addView(button("إضافة ملفات KML / KMZ (دفعات)") { chooseFiles() })
         layout.addView(button("فتح I-MAP وبدء جلسة الالتقاط") { openImap() })
+        layout.addView(button("فحص الاتصال بخدمات GIS التابعة للوزارة") { probeArcGIS() })
         layout.addView(button("استيراد سجل الالتقاط من I-MAP") { importCaptureLog() })
         layout.addView(button("إجراء مراجعة وتحليل شامل") { analyzeAll() })
         layout.addView(button("تصدير KMZ مباشرة") { if(kmzBytes.isNotEmpty()) saveKmzOutput() else toast("اعمل تحليل أولاً") })
@@ -38,6 +39,40 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(layout) }); refreshStatus()
     }
     private fun button(label:String, action:()->Unit)=Button(this).apply { text=label; setOnClickListener{action()} }
+    private fun probeArcGIS() {
+        status.text = "جارٍ فحص دليل خدمات GIS الرسمي... يرجى الانتظار."
+        Thread {
+            try {
+                val result = ArcGISRestClient.discover()
+                val report = buildString {
+                    appendLine("نتيجة فحص ArcGIS REST")
+                    appendLine("إصدار الخادم: ${result.rootVersion ?: "غير معروف"}")
+                    appendLine("المجلدات الظاهرة: ${result.folders.joinToString()}")
+                    appendLine("الخدمات المباشرة: ${result.services.joinToString().ifBlank { "لا توجد" }}")
+                    appendLine()
+                    result.messages.forEach { appendLine(it) }
+                    appendLine()
+                    if (result.protectedFolders.isNotEmpty()) {
+                        appendLine("النتيجة: المجلدات المهمة محمية وتتطلب جلسة دخول مصرح بها.")
+                        appendLine("لم يتم تجاوز تسجيل الدخول أو تخزين أي بيانات اعتماد.")
+                    } else {
+                        appendLine("النتيجة: تم فحص المجلدات المتاحة دون مصادقة إضافية.")
+                    }
+                }
+                runOnUiThread {
+                    status.text = report
+                    prefs.edit().putString("arcgis_probe", report).apply()
+                    toast("انتهى فحص خدمات GIS. راجع نتيجة الفحص.")
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "تعذر فحص خدمات GIS: ${e.message ?: "خطأ اتصال"}"
+                    toast("فشل الاتصال بخدمات GIS")
+                }
+            }
+        }.start()
+    }
+
     private fun openImap() {
         val launch = packageManager.getLaunchIntentForPackage(ImapAccessibilityService.TARGET_PACKAGE)
         if (launch == null) {
