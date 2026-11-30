@@ -49,6 +49,13 @@ class MainActivity : Activity() {
                     appendLine("إصدار الخادم: ${result.rootVersion ?: "غير معروف"}")
                     appendLine("المجلدات الظاهرة: ${result.folders.joinToString()}")
                     appendLine("الخدمات المباشرة: ${result.services.joinToString().ifBlank { "لا توجد" }}")
+                    appendLine("إصدار Portal: ${result.portalVersion ?: "غير معروف"}")
+                    appendLine("دعم OAuth: ${if (result.oauthSupported) "متاح حسب تعريف البوابة" else "غير معلن"}")
+                    appendLine("عنوان خدمة المصادقة المعلنة: ${result.tokenServiceUrl ?: "غير محدد"}")
+                    appendLine("عناصر مجموعة البيانات المفتوحة: ${result.publicItems.size}")
+                    result.publicItems.forEach { item ->
+                        appendLine("- ${item.title} | ${item.type} | ${item.url.ifBlank { "لا يوجد رابط خدمة مباشر" }} | ID: ${item.id}")
+                    }
                     appendLine()
                     result.messages.forEach { appendLine(it) }
                     appendLine()
