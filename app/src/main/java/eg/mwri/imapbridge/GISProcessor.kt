@@ -51,35 +51,41 @@ object GISProcessor {
         val groups=features.indices.map{root(it)}.distinct().size
         val isolated=features.indices.count { idx -> features.indices.none { it!=idx && root(it)==root(idx) } }
         val canals=features.count{isCanal(it.name,it.raw)}
-        val drains=features.size-canals
+        val drains=features.count{isDrain(it.name,it.raw)}
+        val unknown=features.size-canals-drains
         val kmlFeatures=features.mapIndexed { idx,f ->
             val canal=isCanal(f.name,f.raw)
-            val style=if(canal)"canal" else "drain"
-            val folder=if(canal)"الترع" else "المصارف"
+            val drain=isDrain(f.name,f.raw)
+            val style=when { canal->"canal"; drain->"drain"; else->"unknown" }
+            val folder=when { canal->"الترع"; drain->"المصارف"; else->"غير محدد" }
             val coord=f.coords.joinToString(" "){ "${it.first},${it.second},0" }
             """<Placemark><name>${xml(f.name)}</name><styleUrl>#$style</styleUrl><ExtendedData><Data name="sourceIndex"><value>${idx+1}</value></Data><Data name="pointCount"><value>${f.coords.size}</value></Data></ExtendedData><LineString><tessellate>1</tessellate><coordinates>$coord</coordinates></LineString></Placemark>"""
         }
         val kml="""<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>I-MAP GIS processed batch</name>
 <Style id="canal"><LineStyle><color>ffc07000</color><width>3</width></LineStyle></Style>
-<Style id="drain"><LineStyle><color>ff008cff</color><width>3</width></LineStyle></Style>
+<Style id="drain"><LineStyle><color>ff008cff</color><width>3</width></LineStyle></Style><Style id="unknown"><LineStyle><color>ff888888</color><width>3</width></LineStyle></Style>
 <Folder><name>الترع</name>${features.indices.filter{isCanal(features[it].name,features[it].raw)}.joinToString(""){kmlFeatures[it]}}</Folder>
-<Folder><name>المصارف</name>${features.indices.filter{!isCanal(features[it].name,features[it].raw)}.joinToString(""){kmlFeatures[it]}}</Folder>
+<Folder><name>المصارف</name>${features.indices.filter{isDrain(features[it].name,features[it].raw)}.joinToString(""){kmlFeatures[it]}}</Folder><Folder><name>غير محدد - يحتاج مراجعة</name>${features.indices.filter{!isCanal(features[it].name,features[it].raw)&&!isDrain(features[it].name,features[it].raw)}.joinToString(""){kmlFeatures[it]}}</Folder>
 </Document></kml>"""
         val csv=buildString {
             append("index,name,class,vertices,start_lon,start_lat,end_lon,end_lat,component\\n")
             features.forEachIndexed { i,f ->
-                val cl=if(isCanal(f.name,f.raw))"canal" else "drain"
+                val cl=when { isCanal(f.name,f.raw)->"canal"; isDrain(f.name,f.raw)->"drain"; else->"unknown" }
                 val a=f.coords.first();val b=f.coords.last()
                 append("${i+1},\" ${f.name.replace("\"","'")}\",$cl,${f.coords.size},${a.first},${a.second},${b.first},${b.second},${root(i)+1}\\n")
             }
         }
-        val summary="الخطوط: ${features.size} | ترع مبدئيًا: $canals | مصارف مبدئيًا: $drains | مجموعات اتصال أطراف (2م): $groups | عناصر منفردة: $isolated | نقاط هندسية: ${features.sumOf{it.coords.size}}"
+        val summary="الخطوط: ${features.size} | ترع مبدئيًا: $canals | مصارف مؤكدة بالكلمات: $drains | غير محدد: $unknown | مجموعات اتصال أطراف (2م): $groups | عناصر منفردة: $isolated | نقاط هندسية: ${features.sumOf{it.coords.size}}"
         return Result(kml,csv,summary)
     }
     private fun isCanal(name:String,raw:String):Boolean {
         val s=(name+" "+raw).lowercase(Locale.ROOT)
-        return listOf("canal","irrigation","ترعة","بحر","مسقى","مسقي","ساقية").any{s.contains(it)}
+        return listOf("canal","irrigation","ترعة","بحر","مسقى","مسقي","ساقية","ري").any{s.contains(it)} && !isDrain(name,raw)
+    }
+    private fun isDrain(name:String,raw:String):Boolean {
+        val s=(name+" "+raw).lowercase(Locale.ROOT)
+        return listOf("drain","drainage","مصرف","الصرف","صرف").any{s.contains(it)}
     }
     private fun xml(s:String)=s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;")
 }
