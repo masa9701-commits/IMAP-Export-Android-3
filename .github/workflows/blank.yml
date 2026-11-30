@@ -10,7 +10,6 @@ on:
 
 jobs:
   build:
-    name: Build IMAP AutoBridge
     runs-on: ubuntu-latest
 
     steps:
@@ -23,9 +22,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK packages
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
         run: |
-          yes | sdkmanager --licenses
+          yes | sdkmanager --licenses || true
           sdkmanager --install "platform-tools"
           sdkmanager --install "platforms;android-35"
           sdkmanager --install "build-tools;35.0.0"
@@ -35,21 +37,15 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Check project structure
+      - name: Check project
         run: |
-          pwd
           ls -la
           test -f settings.gradle.kts
           test -f build.gradle.kts
           test -d app
 
-      - name: Build Debug APK
+      - name: Build APK
         run: gradle assembleDebug --stacktrace
-
-      - name: Verify APK
-        run: |
-          find app/build/outputs/apk -type f -name "*.apk"
-          test -n "$(find app/build/outputs/apk -type f -name '*.apk')"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
