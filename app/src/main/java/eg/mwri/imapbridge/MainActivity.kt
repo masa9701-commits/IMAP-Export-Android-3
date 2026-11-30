@@ -1,243 +1,115 @@
-
 package eg.mwri.imapbridge
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
-import android.provider.Settings
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
+import android.widget.*
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class MainActivity : Activity() {
-
     private lateinit var status: TextView
+    private val batchesDir by lazy { File(filesDir,"kml_batches").apply { mkdirs() } }
+    private var exportBytes: ByteArray = byteArrayOf()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 36, 32, 24)
-        }
-
-        status = TextView(this).apply {
-            textSize = 16f
-            text = statusText()
-        }
-
+        val layout=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(28,28,28,28) }
+        layout.addView(TextView(this).apply { text="I-MAP GIS Processor"; textSize=24f })
+        status=TextView(this).apply { textSize=16f; setPadding(0,16,0,16) }
         layout.addView(status)
-
-        layout.addView(button("1) تفعيل خدمة الالتقاط") {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        })
-
-        layout.addView(button("2) فتح تطبيق I-MAP") {
-            val launch = packageManager.getLaunchIntentForPackage(
-                ImapAccessibilityService.TARGET_PACKAGE
-            )
-
-            if (launch != null) {
-                startActivity(launch)
-            } else {
-                toast("تطبيق I-MAP غير مثبت")
-            }
-        })
-
-        layout.addView(button("تحديث حالة الالتقاط") {
-            status.text = statusText()
-        })
-
-        layout.addView(button("تصدير البيانات الملتقطة TXT") {
-            val data = readCapture()
-
-            if (data.isBlank()) {
-                toast("لا توجد نصوص ملتقطة بعد. افتح تفاصيل الطبقة داخل I-MAP.")
-            } else {
-                createDocument(
-                    "I_MAP_capture.txt",
-                    "text/plain",
-                    data,
-                    REQ_TXT
-                )
-            }
-        })
-
-        layout.addView(button("تصدير KMZ من الإحداثيات الظاهرة") {
-            val kml = buildKml(readCapture())
-
-            if (kml == null) {
-                toast("لم أعثر على أزواج إحداثيات واضحة.")
-            } else {
-                createDocument(
-                    "I_MAP_visible_coordinates.kmz",
-                    "application/vnd.google-earth.kmz",
-                    kml,
-                    REQ_KMZ
-                )
-            }
-        })
-
-        layout.addView(button("مسح الالتقاط المحلي") {
-            File(filesDir, ImapAccessibilityService.DATA_FILE).delete()
-            status.text = statusText()
-            toast("تم مسح النسخة المحلية")
-        })
-
-        setContentView(layout)
+        layout.addView(button("إضافة دفعة KML جديدة") { chooseKml() })
+        layout.addView(button("تحليل الداتا وتجهيز المخرجات") { analyzeAll() })
+        layout.addView(button("حفظ KMZ + CSV + التقرير (ZIP)") { if(exportBytes.isNotEmpty()) saveOutput() else toast("حلّل الداتا أولًا") })
+        layout.addView(button("عرض الدفعات الموجودة") { refreshStatus() })
+        setContentView(ScrollView(this).apply { addView(layout) })
+        refreshStatus()
     }
-
-    private fun button(label: String, action: () -> Unit): Button {
-        return Button(this).apply {
-            text = label
-            setOnClickListener {
-                action()
+    private fun button(text:String, action:()->Unit)=Button(this).apply { this.text=text; setOnClickListener{action()} }
+    private fun chooseKml() {
+        val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type="*/*"; putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/vnd.google-earth.kml+xml","application/xml","text/xml")); putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true) }
+        startActivityForResult(intent,10)
+    }
+    @Deprecated("legacy picker callback")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==10&&resultCode==RESULT_OK&&data!=null){
+            val uris= mutableListOf<Uri>()
+            data.clipData?.let { for(i in 0 until it.itemCount) uris.add(it.getItemAt(i).uri) } ?: data.data?.let{uris.add(it)}
+            var saved=0
+            uris.forEach { uri ->
+                try {
+                    val bytes=contentResolver.openInputStream(uri)?.use{it.readBytes()}?:return@forEach
+                    if(!bytes.toString(Charsets.UTF_8).contains("<kml",true)) { toast("ملف غير KML تم تجاهله"); return@forEach }
+                    val name=uri.lastPathSegment?.substringAfterLast('/')?.takeIf{it.endsWith(".kml",true)} ?: "batch_${System.currentTimeMillis()}.kml"
+                    var dest=File(batchesDir,name)
+                    if(dest.exists())dest=File(batchesDir,"${System.currentTimeMillis()}_$name")
+                    dest.writeBytes(bytes); saved++
+                }catch(e:Exception){toast("تعذر قراءة الملف: ${e.message}")}
             }
+            toast("تمت إضافة $saved دفعة"); refreshStatus()
+        } else if(requestCode==20&&resultCode==RESULT_OK&&data?.data!=null){
+            try{contentResolver.openOutputStream(data.data!!)?.use{it.write(exportBytes)};toast("تم حفظ حزمة المخرجات")}catch(e:Exception){toast("خطأ حفظ: ${e.message}")}
         }
     }
-
-    private fun statusText(): String {
-        val file = File(filesDir, ImapAccessibilityService.DATA_FILE)
-        val size = if (file.exists()) file.length() else 0L
-
-        return """
-            I-MAP Auto Bridge
-
-            يلتقط النصوص التي يتيحها Android Accessibility من شاشة I-MAP.
-
-            حجم البيانات الملتقطة: $size بايت
-
-            ملاحظة:
-            الخريطة المرسومة كصورة أو Canvas أو البيانات المخفية داخل قاعدة التطبيق قد لا تكون قابلة للقراءة بهذه الطريقة.
-        """.trimIndent()
+    private fun allBatchFiles():List<Pair<String,ByteArray>> {
+        val list=mutableListOf<Pair<String,ByteArray>>()
+        assets.open("doc.kml").use{list.add("doc.kml" to it.readBytes())}
+        batchesDir.listFiles()?.filter{it.isFile&&it.extension.equals("kml",true)}?.sortedBy{it.name}?.forEach{list.add(it.name to it.readBytes())}
+        return list
     }
-
-    private fun readCapture(): String {
-        val file = File(filesDir, ImapAccessibilityService.DATA_FILE)
-        return if (file.exists()) file.readText() else ""
-    }
-
-    private fun createDocument(
-        name: String,
-        mime: String,
-        content: String,
-        request: Int
-    ) {
-        pendingContent = content
-
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = mime
-            putExtra(Intent.EXTRA_TITLE, name)
-        }
-
-        startActivityForResult(intent, request)
-    }
-
-    @Deprecated("Deprecated by platform but retained for compatibility")
-    override fun onActivityResult(
-        requestCode: Int,
-        resultCode: Int,
-        data: Intent?
-    ) {
-        super.onActivityResult(requestCode, resultCode, data)
-
-        if (resultCode != Activity.RESULT_OK || data?.data == null) {
-            return
-        }
-
+    private fun analyzeAll() {
         try {
-            contentResolver.openOutputStream(data.data!!)?.use { output ->
-
-                if (requestCode == REQ_KMZ) {
-                    ZipOutputStream(output).use { zip ->
-
-                        zip.putNextEntry(ZipEntry("doc.kml"))
-
-                        zip.write(
-                            pendingContent.toByteArray(Charsets.UTF_8)
-                        )
-
-                        zip.closeEntry()
-                    }
-                } else {
-                    output.write(
-                        pendingContent.toByteArray(Charsets.UTF_8)
-                    )
-                }
+            val batches=allBatchFiles()
+            val processed=batches.map{ (name,bytes)->name to GISProcessor.process(bytes) }
+            val report=buildString {
+                appendLine("I-MAP GIS - تقرير تحليل الدفعات")
+                appendLine("تنبيه: البيانات الحالية جزئية؛ نتائج الاتصال أولية.")
+                appendLine("عدد الدفعات: ${processed.size}")
+                processed.forEach{appendLine("\n[${it.first}]");appendLine(it.second.summary)}
             }
-
-            toast("تم حفظ الملف")
-
-        } catch (e: Exception) {
-            toast("فشل الحفظ: ${e.message}")
+            val combinedKml=buildCombinedKml(processed)
+            val csv=processed.joinToString("\n"){it.second.csv.substringAfter("\n")}
+            exportBytes=zipOutput(combinedKml,csv,report)
+            status.text=report
+            toast("اكتمل التحليل. اضغط حفظ المخرجات.")
+        }catch(e:Exception){status.text="فشل التحليل: ${e.message}";toast("خطأ: ${e.message}")}
+    }
+    private fun buildCombinedKml(items:List<Pair<String,GISProcessor.Result>>):String {
+        val folders=items.joinToString("\n"){(batch,result)->
+            val factory=javax.xml.parsers.DocumentBuilderFactory.newInstance().apply{isNamespaceAware=true}
+            val doc=factory.newDocumentBuilder().parse(result.kml.byteInputStream())
+            val pms=doc.getElementsByTagNameNS("*","Placemark")
+            val content=buildString { for(i in 0 until pms.length) append(nodeXml(pms.item(i))) }
+            "<Folder><name>${escape(batch)}</name>$content</Folder>"
         }
+        return """<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>GIS Network - Batch Merge</name><Style id="canal"><LineStyle><color>ffc07000</color><width>3</width></LineStyle></Style><Style id="drain"><LineStyle><color>ff008cff</color><width>3</width></LineStyle></Style>$folders</Document></kml>"""
     }
-
-    private fun buildKml(text: String): String? {
-
-        val regex = Regex(
-            """(?<![0-9.])(-?[0-9]{1,3}\.[0-9]{4,})\s*[,;]\s*(-?[0-9]{1,2}\.[0-9]{4,})(?![0-9.])"""
-        )
-
-        val points = regex.findAll(text).mapNotNull { match ->
-
-            val longitude =
-                match.groupValues[1].toDoubleOrNull() ?: return@mapNotNull null
-
-            val latitude =
-                match.groupValues[2].toDoubleOrNull() ?: return@mapNotNull null
-
-            if (longitude !in -180.0..180.0 ||
-                latitude !in -90.0..90.0
-            ) {
-                null
-            } else {
-                longitude to latitude
-            }
-
-        }.distinct().toList()
-
-        if (points.isEmpty()) {
-            return null
+    private fun nodeXml(node:org.w3c.dom.Node):String {
+        val tf=javax.xml.transform.TransformerFactory.newInstance().newTransformer()
+        tf.setOutputProperty(javax.xml.transform.OutputKeys.OMIT_XML_DECLARATION,"yes")
+        val writer=java.io.StringWriter()
+        tf.transform(javax.xml.transform.dom.DOMSource(node),javax.xml.transform.stream.StreamResult(writer))
+        return writer.toString()
+    }
+    private fun zipOutput(kml:String,csv:String,report:String):ByteArray {
+        val baos=java.io.ByteArrayOutputStream()
+        ZipOutputStream(baos).use{z->
+            fun put(n:String,s:String){z.putNextEntry(ZipEntry(n));z.write(s.toByteArray(Charsets.UTF_8));z.closeEntry()}
+            put("doc.kml",kml);put("inventory.csv",csv);put("analysis_report.txt",report)
         }
-
-        val marks = points.mapIndexed { index, point ->
-
-            """
-            <Placemark>
-                <name>Point ${index + 1}</name>
-                <Point>
-                    <coordinates>${point.first},${point.second},0</coordinates>
-                </Point>
-            </Placemark>
-            """.trimIndent()
-
-        }.joinToString("\n")
-
-        return """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <kml xmlns="http://www.opengis.net/kml/2.2">
-                <Document>
-                    <name>I-MAP visible coordinates</name>
-                    $marks
-                </Document>
-            </kml>
-        """.trimIndent()
+        return baos.toByteArray()
     }
-
-    private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    private fun saveOutput(){
+        val intent=Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/zip";putExtra(Intent.EXTRA_TITLE,"GIS_Analysis_Bundle.zip")}
+        startActivityForResult(intent,20)
     }
-
-    companion object {
-        private const val REQ_TXT = 10
-        private const val REQ_KMZ = 11
-
-        private var pendingContent = ""
+    private fun refreshStatus(){
+        val extra=batchesDir.listFiles()?.count{it.extension.equals("kml",true)}?:0
+        status.text="الدفعة الأساسية doc.kml موجودة داخل التطبيق\nدفعات إضافية مستوردة: $extra\nاضغط تحليل لتجهيز المخرجات."
     }
+    private fun escape(s:String)=s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
+    private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_LONG).show()
 }
