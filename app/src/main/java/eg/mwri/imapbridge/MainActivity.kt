@@ -28,6 +28,7 @@ class MainActivity : Activity() {
         summary = TextView(this).apply { textSize=17f; setPadding(0,14,0,10) }; layout.addView(summary)
         status = TextView(this).apply { textSize=14f; setPadding(0,8,0,12) }; layout.addView(status)
         layout.addView(button("إضافة ملفات KML / KMZ (دفعات)") { chooseFiles() })
+        layout.addView(button("فتح I-MAP وبدء جلسة الالتقاط") { openImap() })
         layout.addView(button("استيراد سجل الالتقاط من I-MAP") { importCaptureLog() })
         layout.addView(button("إجراء مراجعة وتحليل شامل") { analyzeAll() })
         layout.addView(button("تصدير KMZ مباشرة") { if(kmzBytes.isNotEmpty()) saveKmzOutput() else toast("اعمل تحليل أولاً") })
@@ -37,6 +38,17 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(layout) }); refreshStatus()
     }
     private fun button(label:String, action:()->Unit)=Button(this).apply { text=label; setOnClickListener{action()} }
+    private fun openImap() {
+        val launch = packageManager.getLaunchIntentForPackage(ImapAccessibilityService.TARGET_PACKAGE)
+        if (launch == null) {
+            toast("تطبيق I-MAP غير مثبت أو غير متاح لهذا المستخدم.")
+            return
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(launch)
+        toast("تم فتح I-MAP. تنقّل إلى طبقات أبشواي؛ خدمة الالتقاط ستسجل عناصر الواجهة المتاحة.")
+    }
+
     private fun chooseFiles() {
         val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type="*/*"; putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/vnd.google-earth.kml+xml","application/vnd.google-earth.kmz","application/xml","text/xml","application/zip")); putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true) }
         startActivityForResult(intent,10)
