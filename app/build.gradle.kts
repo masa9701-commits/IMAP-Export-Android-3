@@ -1,15 +1,27 @@
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
 android {
-    namespace = "eg.mwri.imapbridge"
+    namespace = "eg.mwri.imapexport"
     compileSdk = 35
+
     defaultConfig {
-        applicationId = "eg.mwri.imapbridge"
-        minSdk = 26
+        applicationId = "eg.mwri.imapexport"
+        minSdk = 23
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
     }
 }
