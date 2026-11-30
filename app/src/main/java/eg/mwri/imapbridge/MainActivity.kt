@@ -18,6 +18,7 @@ class MainActivity : Activity() {
     private lateinit var summary: TextView
     private val batchesDir by lazy { File(filesDir, "kml_batches").apply { mkdirs() } }
     private var exportBytes: ByteArray = byteArrayOf()
+    private var kmzBytes: ByteArray = byteArrayOf()
     private val prefs by lazy { getSharedPreferences("review", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -29,7 +30,8 @@ class MainActivity : Activity() {
         layout.addView(button("إضافة ملفات KML / KMZ (دفعات)") { chooseFiles() })
         layout.addView(button("استيراد سجل الالتقاط من I-MAP") { importCaptureLog() })
         layout.addView(button("إجراء مراجعة وتحليل شامل") { analyzeAll() })
-        layout.addView(button("حفظ حزمة النتائج ZIP") { if(exportBytes.isNotEmpty()) saveOutput() else toast("اعمل تحليل أولاً") })
+        layout.addView(button("تصدير KMZ مباشرة") { if(kmzBytes.isNotEmpty()) saveKmzOutput() else toast("اعمل تحليل أولاً") })
+        layout.addView(button("حفظ حزمة النتائج ZIP (اختياري)") { if(exportBytes.isNotEmpty()) saveZipOutput() else toast("اعمل تحليل أولاً") })
         layout.addView(button("تحديث حالة المراجعة") { refreshStatus() })
         layout.addView(button("فتح إعدادات التقاط الشاشة") { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
         setContentView(ScrollView(this).apply { addView(layout) }); refreshStatus()
@@ -58,8 +60,12 @@ class MainActivity : Activity() {
                 } catch(e:Exception) { skipped++; toast("تعذر قراءة الملف: ${e.message}") }
             }
             toast("أضيف $saved ملف/دفعة، تجاهل $skipped"); refreshStatus()
-        } else if(requestCode==20&&data.data!=null) {
-            try { contentResolver.openOutputStream(data.data!!)?.use{it.write(exportBytes)}; toast("تم حفظ ملف النتائج") } catch(e:Exception){toast("فشل الحفظ: ${e.message}")}
+        } else if((requestCode==20||requestCode==21)&&data.data!=null) {
+            try {
+                val bytes=if(requestCode==21)kmzBytes else exportBytes
+                contentResolver.openOutputStream(data.data!!)?.use{it.write(bytes)}
+                toast(if(requestCode==21)"تم حفظ KMZ مباشرة" else "تم حفظ حزمة ZIP")
+            } catch(e:Exception){toast("فشل الحفظ: ${e.message}")}
         }
     }
     private fun saveBatch(bytes:ByteArray,name:String) {
@@ -90,7 +96,7 @@ class MainActivity : Activity() {
             }
             val merged=buildCombinedKml(results); val csv=buildInventory(results)
             val capture=File(filesDir,ImapAccessibilityService.DATA_FILE).takeIf{it.exists()}?.readText().orEmpty()
-            exportBytes=zipOutput(merged,csv,report,batches,capture)
+            kmzBytes=zipKml(merged); exportBytes=zipOutput(merged,csv,report,batches,capture)
             prefs.edit().putString("report",report).putString("stats","ملفات: ${results.size} | خطوط: $totalLines | نقاط: $vertices").putLong("review_time",System.currentTimeMillis()).apply()
             refreshStatus(); toast("انتهى التحليل. راجع التقرير ثم احفظ الحزمة.")
         }catch(e:Exception){status.text="فشل التحليل: ${e.message}";toast("خطأ التحليل: ${e.message}")}
@@ -119,7 +125,8 @@ class MainActivity : Activity() {
         };return out.toByteArray()
     }
     private fun zipKml(kml:String):ByteArray { val o=java.io.ByteArrayOutputStream();ZipOutputStream(o).use{z->z.putNextEntry(ZipEntry("doc.kml"));z.write(kml.toByteArray());z.closeEntry()};return o.toByteArray() }
-    private fun saveOutput(){val i=Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/zip";putExtra(Intent.EXTRA_TITLE,"I_MAP_GIS_Review_${System.currentTimeMillis()}.zip")};startActivityForResult(i,20)}
+    private fun saveKmzOutput(){val i=Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/vnd.google-earth.kmz";putExtra(Intent.EXTRA_TITLE,"I_MAP_Export_${System.currentTimeMillis()}.kmz")};startActivityForResult(i,21)}
+    private fun saveZipOutput(){val i=Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/zip";putExtra(Intent.EXTRA_TITLE,"I_MAP_GIS_Review_${System.currentTimeMillis()}.zip")};startActivityForResult(i,20)}
     private fun refreshStatus(){
         val count=batchesDir.listFiles()?.count{it.isFile&&it.extension.equals("kml",true)}?:0;val review=prefs.getLong("review_time",0L);val log=File(filesDir,ImapAccessibilityService.DATA_FILE)
         summary.text="آخر نتيجة: ${prefs.getString("stats","لم يتم التحليل بعد")}\nدفعات KML الإضافية: $count\nسجل الالتقاط: ${if(log.exists())"${log.length()} بايت" else "لا يوجد"}\nآخر مراجعة: ${if(review>0)SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(Date(review)) else "لم تتم"}"
