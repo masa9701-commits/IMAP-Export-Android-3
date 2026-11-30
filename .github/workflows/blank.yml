@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout source code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up Java 17
@@ -23,34 +23,33 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
         run: |
-          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses
+          sdkmanager --install "platform-tools"
+          sdkmanager --install "platforms;android-35"
+          sdkmanager --install "build-tools;35.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Check project files
+      - name: Check project structure
         run: |
-          echo "Checking project structure..."
+          pwd
           ls -la
           test -f settings.gradle.kts
           test -f build.gradle.kts
           test -d app
 
       - name: Build Debug APK
-        run: |
-          gradle assembleDebug --stacktrace
+        run: gradle assembleDebug --stacktrace
 
       - name: Verify APK
         run: |
-          find app/build/outputs/apk -name "*.apk" -type f
-          test -n "$(find app/build/outputs/apk -name '*.apk' -type f)"
+          find app/build/outputs/apk -type f -name "*.apk"
+          test -n "$(find app/build/outputs/apk -type f -name '*.apk')"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
