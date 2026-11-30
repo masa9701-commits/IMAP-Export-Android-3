@@ -342,7 +342,7 @@ object ArcGISRestClient {
     private fun withToken(url: String, token: String?): String =
         if (token.isNullOrBlank()) url else url + (if (url.contains("?")) "&" else "?") + "token=" + enc(token)
 
-    private fun pathSegment(value: String) = enc(value)
+    private fun pathSegment(value: String) = enc(value).replace("+", "%20")
     private fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
     private fun safeFileName(value: String) = value.replace(Regex("[^A-Za-z0-9._-]"), "_").take(140)
     private fun jsonEscape(value: String) = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ")
