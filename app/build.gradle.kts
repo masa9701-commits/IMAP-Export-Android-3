@@ -5,15 +5,15 @@ plugins {
 }
 
 android {
-    namespace = "eg.mwri.imapexport"
+    namespace = "eg.mwri.imapbridge"
     compileSdk = 35
 
     defaultConfig {
         applicationId = "eg.mwri.imapexport"
         minSdk = 23
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     buildTypes {
